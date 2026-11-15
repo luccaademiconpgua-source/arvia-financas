@@ -33,7 +33,7 @@ export function Login({ linkExpired = false }: { linkExpired?: boolean }) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 px-4 py-8">
         <div>
-          <h1 className="text-3xl font-semibold text-brand-dark">Arvia</h1>
+          <h1 className="text-3xl font-semibold text-ink">Arvia</h1>
           <p className="mt-1 text-sm text-muted">Redefinir a senha</p>
         </div>
         {linkExpired && !sent && <p role="alert" className="text-sm text-danger">Esse link já foi usado ou expirou. Peça um novo abaixo.</p>}
@@ -79,7 +79,7 @@ export function Login({ linkExpired = false }: { linkExpired?: boolean }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 px-4 py-8">
       <div>
-        <h1 className="text-3xl font-semibold text-brand-dark">Arvia</h1>
+        <h1 className="text-3xl font-semibold text-ink">Arvia</h1>
         <p className="mt-1 text-sm text-muted">Suas finanças e as da casa, em um só lugar.</p>
       </div>
       <form onSubmit={submit} noValidate className="flex flex-col gap-3">

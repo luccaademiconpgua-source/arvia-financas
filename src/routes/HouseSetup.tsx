@@ -31,7 +31,7 @@ export function HouseSetup({ onSkip }: { onSkip: () => void }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 px-4 py-8">
       <div>
-        <h1 className="text-2xl font-semibold text-brand-dark">Monte a casa</h1>
+        <h1 className="text-2xl font-semibold text-ink">Monte a casa</h1>
         <p className="mt-1 text-sm text-muted">Cada um tem suas finanças pessoais, que só você vê. A casa reúne as contas, o cartão e as metas que vocês dois compartilham.</p>
       </div>
       <section className="flex flex-col gap-3 rounded-card border border-line bg-card p-4">

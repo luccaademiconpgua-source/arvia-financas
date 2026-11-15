@@ -52,7 +52,7 @@ export function App() {
     return (
       <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 px-4 py-8">
         <div>
-          <h1 className="text-3xl font-semibold text-brand-dark">Arvia</h1>
+          <h1 className="text-3xl font-semibold text-ink">Arvia</h1>
           <p className="mt-1 text-sm text-muted">Crie a sua senha nova para {session.user.email}.</p>
         </div>
         <NewPasswordForm
