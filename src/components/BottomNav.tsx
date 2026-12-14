@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { NavLink } from "react-router";
-import { ArrowLeftRight, LayoutDashboard, Menu, ScanLine, Sparkles } from "lucide-react";
+import { ArrowLeftRight, LayoutDashboard, LayoutGrid, Menu, Sparkles } from "lucide-react";
 import { MoreSheet } from "./MoreSheet";
+import { useUI } from "../store/ui";
 
 const itemClass = ({ isActive }: { isActive: boolean }) =>
   `flex min-h-11 flex-col items-center justify-center gap-1 text-xs ${isActive ? "font-medium text-brand" : "text-muted"}`;
 
 export function BottomNav() {
   const [moreOpen, setMoreOpen] = useState(false);
+  const quickOpen = useUI((s) => s.quickOpen);
+  const toggleQuick = useUI((s) => s.toggleQuick);
   return (
     <>
       <nav
@@ -24,11 +27,18 @@ export function BottomNav() {
             <ArrowLeftRight size={20} aria-hidden="true" />
             Transações
           </NavLink>
-          <NavLink to="/escanear" aria-label="Escanear nota" className="flex flex-col items-center justify-center">
+          <button
+            type="button"
+            aria-label="Abrir atalhos"
+            aria-haspopup="dialog"
+            aria-expanded={quickOpen}
+            onClick={toggleQuick}
+            className="flex flex-col items-center justify-center"
+          >
             <span className="-mt-3 flex size-14 items-center justify-center rounded-full bg-brand text-white shadow-card hover:bg-brand-hover">
-              <ScanLine size={24} aria-hidden="true" />
+              <LayoutGrid size={24} aria-hidden="true" />
             </span>
-          </NavLink>
+          </button>
           <NavLink to="/assistente" className={itemClass}>
             <Sparkles size={20} aria-hidden="true" />
             Assistente

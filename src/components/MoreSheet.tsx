@@ -34,7 +34,7 @@ export function MoreSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <nav className="-mx-1 flex flex-col gap-3 overflow-y-auto overscroll-contain px-1">
-          {groupsFor(mode, ["/", "/transacoes", "/escanear", "/assistente"]).map((g) => (
+          {groupsFor(mode, ["/", "/transacoes", "/assistente"]).map((g) => (
             <section key={g.title}>
               <p className="mb-1 px-2 text-xs font-medium text-muted">{g.title === "Menu" ? "Seu dinheiro" : g.title}</p>
               <div className="grid grid-cols-2 gap-1">

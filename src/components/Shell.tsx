@@ -9,6 +9,7 @@ import { Toast } from "./Toast";
 import { TransactionDetailSheet } from "./TransactionDetailSheet";
 import { TransactionSheet } from "./TransactionSheet";
 import { QuickCapture } from "./ai/QuickCapture";
+import { QuickMenu } from "./QuickMenu";
 import { useAuth } from "../store/auth";
 import { usePrefs } from "../store/prefs";
 import { useNetWorthSnapshot } from "../hooks/useNetWorthSnapshot";
@@ -37,6 +38,7 @@ export function Shell() {
         </main>
       </div>
       <BottomNav />
+      <QuickMenu />
       <TransactionSheet />
       <QuickCapture />
       <TransactionDetailSheet />

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Bell, Eye, EyeOff, Search } from "lucide-react";
+import { Bell, Eye, EyeOff, LayoutGrid, Search } from "lucide-react";
+import { useUI } from "../store/ui";
 import { usePrefs } from "../store/prefs";
 import { useAlerts } from "../services/push";
 
@@ -8,6 +9,8 @@ export function HeaderTools() {
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState("");
   const [bell, setBell] = useState(false);
+  const quickOpen = useUI((s) => s.quickOpen);
+  const toggleQuick = useUI((s) => s.toggleQuick);
   const navigate = useNavigate();
   const hidden = usePrefs((s) => s.hidden);
   const setHidden = usePrefs((s) => s.setHidden);
@@ -30,6 +33,9 @@ export function HeaderTools() {
           <Search size={20} aria-hidden="true" />
         </button>
       )}
+      <button type="button" aria-label="Abrir atalhos" aria-haspopup="dialog" aria-expanded={quickOpen} onClick={toggleQuick} className="hidden size-11 items-center justify-center rounded-lg text-muted hover:text-ink lg:flex">
+        <LayoutGrid size={20} aria-hidden="true" />
+      </button>
       <button type="button" aria-label={hidden ? "Mostrar valores" : "Ocultar valores"} aria-pressed={hidden} onClick={() => setHidden(!hidden)} className="flex size-11 items-center justify-center rounded-lg text-muted hover:text-ink">
         {hidden ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
       </button>

@@ -7,6 +7,8 @@ type UI = {
   txSheet: TxSheetState;
   detailId: string | null;
   toast: string | null;
+  quickOpen: boolean;
+  toggleQuick: () => void;
   openTx: (s?: { type?: TxType; goalId?: string }) => void;
   closeTx: () => void;
   openDetail: (id: string) => void;
@@ -20,6 +22,8 @@ export const useUI = create<UI>()((set) => ({
   txSheet: null,
   detailId: null,
   toast: null,
+  quickOpen: false,
+  toggleQuick: () => set((s) => ({ quickOpen: !s.quickOpen })),
   openTx: (s) => set({ txSheet: s ?? {} }),
   closeTx: () => set({ txSheet: null }),
   openDetail: (id) => set({ detailId: id }),
