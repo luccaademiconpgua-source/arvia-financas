@@ -28,6 +28,7 @@ import { HouseSetup } from "./routes/HouseSetup";
 import { NewPasswordForm } from "./components/NewPasswordForm";
 import { Presentation } from "./routes/Presentation";
 import { useThemeSync } from "./hooks/useTheme";
+import CircularNavigationDemo from "./components/circular-navigation-demo";
 
 export function App() {
   const { loading, session, household, init, recovering, setRecovering } = useAuth();
@@ -46,6 +47,8 @@ export function App() {
 
   // página pública de apresentação: abre sem login
   if (window.location.pathname.replace(/\/$/, "") === "/apresentacao") return <Presentation signedIn={!!session} />;
+  // demo do menu circular: página só dela, sem login
+  if (window.location.pathname.replace(/\/$/, "") === "/circular-navigation") return <CircularNavigationDemo />;
   if (loading) return <p className="p-4 text-muted">Abrindo o Arvia…</p>;
   if (!session) return <Login linkExpired={recovering} />;
   if (recovering) {
