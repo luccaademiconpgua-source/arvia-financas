@@ -6,6 +6,7 @@
 //   transcribe  {audio, mime}            -> {text}
 //   items       {text}                   -> {items:[{name,qty,unit}]}          (lista de compras ditada)
 //   photo_list  {image, mime}            -> {items:[...]}                      (foto de lista escrita à mão)
+//   receipt     {image, mime}            -> {receipt:{storeName,cnpj,issuedAt,totalCents,payment,items,accessKey}} (foto do cupom fiscal)
 //   chat        {messages:[{role,content}]} -> {reply, actions:[...]}         (assistente com os dados da pessoa)
 //   task        {text}                   -> {task:{title,date,time,priority}} (agenda por texto livre)
 //   capture     {audio,mime} ou {text}   -> {text, actions:[transaction|task], missing:[...]} (lançamento rápido por voz)
@@ -26,6 +27,7 @@ type Provider = "groq" | "gemini";
 
 const GROQ_CHAT = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"];
 const GROQ_STT = "whisper-large-v3-turbo";
+const GROQ_VISION = ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"];
 const GEMINI = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
 
 class AiError extends Error {
@@ -77,7 +79,7 @@ async function groqChat(key: string, system: string, msgs: Msg[], wantJson: bool
   throw new AiError("falhou", last);
 }
 
-async function geminiCall(key: string, system: string, parts: unknown[], history: Msg[], wantJson: boolean): Promise<string> {
+async function geminiCall(key: string, system: string, parts: unknown[], history: Msg[], wantJson: boolean, maxTokens = 1500): Promise<string> {
   let last = "";
   const contents = [
     ...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
@@ -90,7 +92,7 @@ async function geminiCall(key: string, system: string, parts: unknown[], history
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
-        generationConfig: { temperature: 0.3, maxOutputTokens: 1500, ...(wantJson ? { responseMimeType: "application/json" } : {}) },
+        generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens, ...(wantJson ? { responseMimeType: "application/json" } : {}) },
       }),
       signal: AbortSignal.timeout(45000),
     });
@@ -101,6 +103,71 @@ async function geminiCall(key: string, system: string, parts: unknown[], history
     if (res.status !== 404 && res.status !== 429) break;
   }
   throw new AiError("falhou", last);
+}
+
+/** Foto pelo Groq (modelos com visão), quando não há Gemini ou ele falha. */
+async function groqVision(key: string, system: string, image: string, mime: string): Promise<string> {
+  let last = "";
+  for (const model of GROQ_VISION) {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        max_completion_tokens: 4000,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: [{ type: "text", text: "Leia este cupom fiscal." }, { type: "image_url", image_url: { url: `data:${mime};base64,${image}` } }] },
+        ],
+      }),
+      signal: AbortSignal.timeout(50000),
+    });
+    const body = await res.text();
+    if (res.ok) return JSON.parse(body)?.choices?.[0]?.message?.content ?? "";
+    if (res.status === 401) throw new AiError("chave_groq", "A chave do Groq foi recusada.");
+    last = `Groq ${res.status}`;
+    if (res.status !== 404 && res.status !== 400) break;
+  }
+  throw new AiError("falhou", last);
+}
+
+const RECEIPT_PROMPT = `Você lê fotos de cupom fiscal brasileiro (NFC-e, DANFE NFC-e, SAT ou cupom de caixa).
+Responda só JSON, sem comentários:
+{"loja":"nome do estabelecimento (fantasia ou razão social)","cnpj":"só os 14 dígitos ou null","data":"AAAA-MM-DDTHH:MM:SS ou null","pagamento":"pix|dinheiro|debito|credito|desconhecido","total":valor a pagar em reais (número),"itens":[{"descricao":"...","quantidade":número,"unidade":"UN, KG, L...","total":valor total da linha em reais (número)}],"chave":"chave de acesso de 44 dígitos sem espaços ou null"}
+Regras: copie a descrição dos itens como está no cupom. "total" do item é o valor da linha (quantidade x unitário, já com desconto do item se houver). Não invente: o que não der para ler fica null. Ignore tributos, troco e textos de propaganda.`;
+
+function cleanReceipt(raw: unknown) {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const cents = (v: unknown) => {
+    const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+  };
+  const items = (Array.isArray(r.itens) ? r.itens : [])
+    .slice(0, 150)
+    .map((i) => {
+      const it = (i ?? {}) as Record<string, unknown>;
+      const q = Number(it.quantidade);
+      return { description: String(it.descricao ?? "").trim().slice(0, 120), quantity: Number.isFinite(q) && q > 0 ? q : 1, unit: String(it.unidade ?? "UN").trim().slice(0, 6) || "UN", totalCents: cents(it.total) };
+    })
+    .filter((i) => i.description && i.totalCents > 0);
+  const sum = items.reduce((s, i) => s + i.totalCents, 0);
+  const totalCents = cents(r.total) || sum;
+  const pay = String(r.pagamento ?? "");
+  const cnpj = String(r.cnpj ?? "").replace(/\D/g, "");
+  const key = String(r.chave ?? "").replace(/\D/g, "");
+  const date = /^\d{4}-\d{2}-\d{2}/.test(String(r.data ?? "")) ? String(r.data).slice(0, 19) : null;
+  return {
+    storeName: String(r.loja ?? "").trim().slice(0, 120) || "Estabelecimento",
+    ...(cnpj.length === 14 ? { cnpj } : {}),
+    ...(key.length === 44 ? { accessKey: key } : {}),
+    issuedAt: date ?? new Date().toISOString().slice(0, 19),
+    dateRead: !!date,
+    totalCents,
+    payment: ["pix", "dinheiro", "debito", "credito"].includes(pay) ? pay : "desconhecido",
+    items,
+  };
 }
 
 /** Texto: Groq primeiro (mais rápido); se falhar ou estourar a cota, o Gemini responde. */
@@ -478,6 +545,28 @@ Deno.serve(async (req) => {
       const mime = ["image/jpeg", "image/png", "image/webp"].includes(String(body.mime)) ? String(body.mime) : "image/jpeg";
       const text = await geminiCall(keys.gemini, ITEMS_PROMPT.replace("o que a pessoa falou ou escreveu", "a FOTO de uma lista escrita à mão ou impressa") + "\nIgnore itens riscados, datas e títulos.", [{ inline_data: { mime_type: mime, data: image } }], [], true);
       return json({ items: cleanItems(parseJson(text)), provider: "gemini" });
+    }
+
+    if (action === "receipt") {
+      if (!keys.gemini && !keys.groq) return json({ error: "sem_chave" }, 400);
+      const image = String(body.image ?? "");
+      if (image.length < 100 || image.length > 9_000_000) return json({ error: "Foto inválida ou grande demais." }, 400);
+      const mime = ["image/jpeg", "image/png", "image/webp"].includes(String(body.mime)) ? String(body.mime) : "image/jpeg";
+      const errors: string[] = [];
+      for (const p of ["gemini", "groq"] as Provider[]) {
+        const k = keys[p];
+        if (!k) continue;
+        try {
+          const text = p === "gemini" ? await geminiCall(k, RECEIPT_PROMPT, [{ inline_data: { mime_type: mime, data: image } }], [], true, 6000) : await groqVision(k, RECEIPT_PROMPT, image, mime);
+          const receipt = cleanReceipt(parseJson(text));
+          if (receipt.items.length || receipt.totalCents) return json({ receipt, provider: p });
+          errors.push(`${p}: vazio`);
+        } catch (e) {
+          if (e instanceof AiError && e.code.startsWith("chave")) throw e;
+          errors.push(e instanceof Error ? e.message : String(e));
+        }
+      }
+      return json({ error: "falhou", message: errors.join("; ") || "Não consegui ler o cupom." }, 502);
     }
 
     if (action === "task") {

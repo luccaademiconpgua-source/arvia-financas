@@ -107,10 +107,10 @@ export async function itemsFromText(text: string): Promise<Ingredient[]> {
   return r.items;
 }
 
-/** Reduz a foto para no máximo 1600 px em JPEG. */
-async function shrink(file: File): Promise<{ data: string; mime: string }> {
+/** Reduz a foto para no máximo maxSide px (1600 por padrão) em JPEG. */
+export async function shrink(file: File, maxSide = 1600): Promise<{ data: string; mime: string }> {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);

@@ -5,11 +5,12 @@ import { Card } from "../components/ui";
 import { Field, inputClass, PrimaryButton, SecondaryButton } from "../components/Sheet";
 import { useModeData } from "../hooks/useModeData";
 import { todayIso } from "../lib/clock";
-import { formatBrl } from "../lib/money";
-import { isAccessKeyOnly, isNfceUrl } from "../lib/nfceUrl";
+import { formatBrl, parseBrlToCents } from "../lib/money";
+import { infoFromKey, extractAccessKey, isAccessKeyOnly, isNfceUrl, isScNfce } from "../lib/nfceUrl";
 import { scanImageFile, startCameraScan, type ScanSession } from "../lib/qrScan";
 import { suggestCategoryName } from "../lib/suggestCategory";
-import { fetchNfce, NfceError, type NfceResult } from "../services/nfce";
+import { fetchNfce, NfceError, readReceiptPhoto, type NfceResult } from "../services/nfce";
+import { AiNeedsKey } from "../services/ai";
 import { addTransaction } from "../store/actions";
 import { supabase } from "../lib/supabase";
 import { useRefresh } from "../store/refresh";
@@ -20,12 +21,15 @@ import { useVehicles } from "../services/vehicles";
 import { useAuth } from "../store/auth";
 import { applyFuelChoice, FuelVehiclePicker, TERCEIRO, type FuelChoice } from "../components/vehicles/FuelVehiclePicker";
 
-type Tab = "camera" | "foto" | "url";
+type Tab = "camera" | "foto" | "cupom" | "url";
 const tabs: Array<{ value: Tab; label: string }> = [
   { value: "camera", label: "Câmera" },
-  { value: "foto", label: "Foto" },
-  { value: "url", label: "Colar URL" },
+  { value: "foto", label: "Foto do QR" },
+  { value: "cupom", label: "Cupom" },
+  { value: "url", label: "URL" },
 ];
+
+type Scanned = { url: string; nfce: NfceResult; fromPhoto?: boolean };
 
 export function Scan() {
   const [tab, setTab] = useState<Tab>("camera");
@@ -33,7 +37,9 @@ export function Scan() {
   const [loading, setLoading] = useState(false);
   const [lastUrl, setLastUrl] = useState("");
   const [failed, setFailed] = useState(false);
-  const [result, setResult] = useState<{ url: string; nfce: NfceResult } | null>(null);
+  const [result, setResult] = useState<Scanned | null>(null);
+  // QR Code de um estado que não libera a nota (Santa Catarina): a leitura segue pela foto do cupom
+  const [photoFor, setPhotoFor] = useState<string | null>(null);
 
   async function consult(raw: string) {
     setMessage("");
@@ -44,10 +50,20 @@ export function Scan() {
     setLastUrl(url);
     const { data: done } = await supabase.from("nfce_scans").select("id").eq("url", url).eq("status", "lancada").limit(1);
     if (done && done.length > 0) return setMessage("Esta nota já foi lançada.");
+    if (isScNfce(url)) {
+      setPhotoFor(url);
+      setTab("cupom");
+      return;
+    }
     setLoading(true);
     try {
       setResult({ url, nfce: await fetchNfce(url) });
     } catch (e) {
+      if (e instanceof NfceError && e.code === "foto") {
+        setPhotoFor(url);
+        setTab("cupom");
+        return;
+      }
       setMessage(e instanceof NfceError ? e.message : "Não consegui ler esta nota.");
       setFailed(true);
     } finally {
@@ -55,14 +71,14 @@ export function Scan() {
     }
   }
 
-  if (result) return <Review url={result.url} nfce={result.nfce} onCancel={() => setResult(null)} />;
+  if (result) return <Review url={result.url} nfce={result.nfce} fromPhoto={result.fromPhoto} onCancel={() => setResult(null)} />;
 
   return (
     <div className="flex flex-col gap-4">
       <Card title="Escanear nota fiscal">
-        <div role="tablist" aria-label="Como ler a nota" className="grid grid-cols-3 rounded-xl border border-line p-1">
+        <div role="tablist" aria-label="Como ler a nota" className="grid grid-cols-4 rounded-xl border border-line p-1">
           {tabs.map((t) => (
-            <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} onClick={() => { setTab(t.value); setMessage(""); }} className={`min-h-11 rounded-lg text-sm font-medium ${tab === t.value ? "bg-brand text-white" : "text-muted"}`}>
+            <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} onClick={() => { setTab(t.value); setMessage(""); if (t.value !== "cupom") setPhotoFor(null); }} className={`min-h-11 rounded-lg text-sm font-medium ${tab === t.value ? "bg-brand text-white" : "text-muted"}`}>
               {t.label}
             </button>
           ))}
@@ -70,6 +86,7 @@ export function Scan() {
         <div className="mt-4">
           {tab === "camera" && <CameraTab active onUrl={consult} onError={setMessage} />}
           {tab === "foto" && <PhotoTab onUrl={consult} onError={setMessage} />}
+          {tab === "cupom" && <ReceiptTab fromUrl={photoFor} onResult={setResult} onError={setMessage} />}
           {tab === "url" && <PasteTab onUrl={consult} />}
         </div>
         {loading && <p role="status" className="mt-3 text-sm text-muted">Consultando a SEFAZ…</p>}
@@ -197,6 +214,49 @@ function PhotoTab({ onUrl, onError }: { onUrl: (u: string) => void; onError: (m:
   );
 }
 
+/** Foto do cupom inteiro: a IA lê loja, itens e total. É o caminho das notas de Santa Catarina. */
+function ReceiptTab({ fromUrl, onResult, onError }: { fromUrl: string | null; onResult: (r: Scanned) => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const state = fromUrl ? infoFromKey(extractAccessKey(fromUrl)).state : undefined;
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    onError("");
+    setBusy(true);
+    try {
+      const nfce = await readReceiptPhoto(file, fromUrl ?? undefined);
+      const key = nfce.accessKey;
+      if (key) {
+        const { data: done } = await supabase.from("nfce_scans").select("id").eq("access_key", key).eq("status", "lancada").limit(1);
+        if (done && done.length > 0) return onError("Esta nota já foi lançada.");
+      }
+      onResult({ url: fromUrl ?? `foto:${key ?? crypto.randomUUID()}`, nfce, fromPhoto: true });
+    } catch (err) {
+      onError(err instanceof AiNeedsKey || err instanceof NfceError || err instanceof Error ? err.message : "Não consegui ler esta foto.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {fromUrl && (
+        <p className="rounded-lg border border-line p-3 text-sm">
+          {state === "SC" ? "Nota de Santa Catarina." : "Esta SEFAZ não libera a nota pelo QR Code."} Para ler os itens, tire uma foto do cupom inteiro.
+        </p>
+      )}
+      <Field label="Foto do cupom fiscal">
+        <input type="file" accept="image/*" capture="environment" disabled={busy} onChange={(e) => void onFile(e)} className={inputClass} />
+      </Field>
+      {busy ? (
+        <p role="status" className="text-sm text-muted">Lendo o cupom… pode levar uns 20 segundos.</p>
+      ) : (
+        <p className="text-sm text-muted">Deixe o cupom reto, em cima de uma mesa e bem iluminado, mostrando do nome da loja até o total. Usa a sua chave de IA (Gemini ou Groq).</p>
+      )}
+    </div>
+  );
+}
+
 function PasteTab({ onUrl }: { onUrl: (u: string) => void }) {
   const [value, setValue] = useState("");
   return (
@@ -209,7 +269,13 @@ function PasteTab({ onUrl }: { onUrl: (u: string) => void }) {
   );
 }
 
-function Review({ url, nfce, onCancel }: { url: string; nfce: NfceResult; onCancel: () => void }) {
+function Review({ url, nfce: read, fromPhoto, onCancel }: { url: string; nfce: NfceResult; fromPhoto?: boolean; onCancel: () => void }) {
+  // lida pela foto, o total e a data podem ser corrigidos antes de lançar
+  const [totalText, setTotalText] = useState((read.totalCents / 100).toFixed(2).replace(".", ","));
+  const [dateText, setDateText] = useState(read.issuedAt.slice(0, 10));
+  const nfce: NfceResult = fromPhoto
+    ? { ...read, totalCents: parseBrlToCents(totalText) ?? 0, issuedAt: /^\d{4}-\d{2}-\d{2}$/.test(dateText) ? `${dateText}${read.issuedAt.slice(10) || "T00:00:00"}` : read.issuedAt }
+    : read;
   const { mode, accounts, cards, categories } = useModeData();
   const navigate = useNavigate();
   const showToast = useUI((s) => s.showToast);
@@ -236,6 +302,7 @@ function Review({ url, nfce, onCancel }: { url: string; nfce: NfceResult; onCanc
     setError("");
     const id = destSel.slice(2);
     if (!id) return setError("Escolha a conta ou o cartão.");
+    if (nfce.totalCents <= 0) return setError("Confira o total da nota.");
     if (askVehicle && !fuelChoice.target) return setError(vehicles.length === 1 ? "Diga se o combustível foi para o seu veículo ou de terceiro." : "Escolha em qual veículo foi o abastecimento.");
     try {
       const { data: prev } = await supabase.from("nfce_scans").select("id").eq("url", url).limit(1);
@@ -294,10 +361,29 @@ function Review({ url, nfce, onCancel }: { url: string; nfce: NfceResult; onCanc
         <p className="text-lg font-semibold">{nfce.storeName}</p>
         <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
           <div><dt className="text-muted">CNPJ</dt><dd className="num">{nfce.cnpj ?? "-"}</dd></div>
-          <div><dt className="text-muted">Data</dt><dd className="num">{format(parseISO(nfce.issuedAt), "dd/MM/yyyy")}</dd></div>
+          {!fromPhoto && <div><dt className="text-muted">Data</dt><dd className="num">{format(parseISO(nfce.issuedAt), "dd/MM/yyyy")}</dd></div>}
           <div><dt className="text-muted">UF</dt><dd>{nfce.state ?? "-"}</dd></div>
-          <div><dt className="text-muted">Total</dt><dd className="num font-semibold">{formatBrl(nfce.totalCents)}</dd></div>
+          {!fromPhoto && <div><dt className="text-muted">Total</dt><dd className="num font-semibold">{formatBrl(nfce.totalCents)}</dd></div>}
         </dl>
+        {fromPhoto && (
+          <div className="mt-3 flex flex-col gap-3">
+            <p className="text-sm text-muted">Lido pela foto. Confira o total e a data antes de lançar.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Total (R$)">
+                <input className={`${inputClass} num`} inputMode="decimal" value={totalText} onChange={(e) => setTotalText(e.target.value)} />
+              </Field>
+              <Field label="Data">
+                <input type="date" className={inputClass} value={dateText} onChange={(e) => setDateText(e.target.value)} />
+              </Field>
+            </div>
+            {(() => {
+              const sum = nfce.items.reduce((t, i) => t + i.totalCents, 0);
+              return Math.abs(sum - nfce.totalCents) > Math.max(100, nfce.totalCents * 0.02) ? (
+                <p className="text-sm text-amber">A soma dos itens dá {formatBrl(sum)}. Pode ter desconto na nota ou algum item mal lido.</p>
+              ) : null;
+            })()}
+          </div>
+        )}
         <ul className="mt-3 divide-y divide-line text-sm">
           {nfce.items.map((i, n) => (
             <li key={`${i.description}-${n}`} className="flex justify-between gap-3 py-2">

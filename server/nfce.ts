@@ -156,10 +156,14 @@ export async function resolveNfce(rawUrl: string, fetchImpl: typeof fetch = fetc
     return { status: 502, body: { error: "A SEFAZ não respondeu. Tente de novo." } };
   }
   const key = extractAccessKey(rawUrl) ?? undefined;
+  // SC (e outros estados que colocam verificação de robô na consulta): a página não traz a nota
+  if (/cf-turnstile|SecurityVerify|g-recaptcha|hcaptcha/i.test(html)) {
+    return { status: 422, body: { error: "A SEFAZ deste estado pede uma verificação de segurança e não libera a nota por aqui. Tire uma foto do cupom que a Arvia lê os itens.", code: "foto" } };
+  }
   const isPr = url.hostname.toLowerCase().endsWith("fazenda.pr.gov.br");
   const parsed = (isPr ? parsePrHtml(html, key) : null) ?? parseGenericHtml(html, key);
   if (!parsed || parsed.totalCents <= 0 || parsed.items.length === 0) {
-    return { status: 422, body: { error: "Não consegui ler os itens desta nota. O estado pode não ser suportado." } };
+    return { status: 422, body: { error: "Não consegui ler os itens desta nota pela SEFAZ. Tire uma foto do cupom que a Arvia lê os itens.", code: "foto" } };
   }
   return { status: 200, body: parsed };
 }

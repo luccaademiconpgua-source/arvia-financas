@@ -90,3 +90,16 @@ describe("parsePrHtml com a página real do Paraná", () => {
     expect(r.payment).toBe("dinheiro");
   });
 });
+
+import { infoFromKey, isScNfce } from "./nfceUrl";
+
+describe("Santa Catarina", () => {
+  const key = "42241212345678000190650010000123451000012345";
+  it("tira estado, CNPJ e mês da chave", () => {
+    expect(infoFromKey(key)).toEqual({ state: "SC", cnpj: "12345678000190", month: "2024-12" });
+  });
+  it("reconhece o QR Code da SEF/SC", () => {
+    expect(isScNfce(`https://sat.sef.sc.gov.br/nfce/consulta?p=${key}|2|1|1|ABC`)).toBe(true);
+    expect(isScNfce(`https://www.fazenda.pr.gov.br/nfce/qrcode?p=41241212345678000190650010000123451000012345|2|1|1|X`)).toBe(false);
+  });
+});
